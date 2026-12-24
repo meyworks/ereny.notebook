@@ -7,7 +7,12 @@
 <div id=home><article><small>PRINCESS ERENY</small><h1>My notebook</h1><i>For all the beautiful thoughts<br>inside your beautiful mind.</i><br><button onclick="openEntry()">＋ New entry</button></article>
 <h2>My library</h2><input id=q type=search dir=auto placeholder="Search titles, notes or page numbers" oninput="render()">
 <div class=row><select class=grow id=filter onchange="render()"><option>All entries</option></select><button id=fav onclick="only=!only;render()">♡ Favorites</button></div><div id=list></div>
-<h2>Backup</h2><aside>Saved in this browser only. Export regularly, especially before clearing data or changing phones. Keep backups private.</aside><br>
+<h2>Google Drive</h2>
+<aside id="cloudState" role="status">Local only</aside>
+<div class=row style="margin:12px 0"><button class=main id="connect">Connect Drive</button><button id="syncNow" hidden>Sync now</button><button id="historyBtn" hidden>Restore from Drive</button><button id="disconnect" hidden>Disconnect</button></div>
+<details><summary>Drive setup</summary><input id="clientId" placeholder="Web OAuth client ID"><button id="setClient">Save ID</button><aside>Public client ID only. Never paste a secret.</aside></details>
+<div id="versions"></div>
+<h2>Offline backup</h2><aside>Export all saves a private JSON file including photos. Deleting an entry here leaves Drive copies intact.</aside><br>
 <div class=row><button onclick="backup()">Export all</button><label>Restore<input hidden type=file accept=".json" onchange="restore(this)"></label></div></div>
 <div id=edit hidden><div class=row><button onclick="leave()">‹ Library</button><button id=star onclick="item.star=!item.star;mark()"></button><button class=main onclick="saveEntry()">Save entry</button></div>
 <input id=titleBox dir=auto placeholder="Title · العنوان"><select id=category></select><input id=pages dir=auto placeholder="Notebook & pages (optional)"><textarea dir=auto rows=4 id=notes placeholder="Notes or keywords · كلمات للبحث"></textarea>
@@ -21,13 +26,13 @@ Michael & Youssef</p><button onclick="gift.close()">Back to my notebook</button>
 <script>
 const $=s=>document.getElementById(s)
 const home=$('home'),q=$('q'),filter=$('filter'),fav=$('fav'),list=$('list'),edit=$('edit'),star=$('star'),titleBox=$('titleBox'),category=$('category'),pages=$('pages'),notes=$('notes'),statusBox=$('statusBox'),photos=$('photos'),paper=$('paper'),gift=$('gift'),cam=$('cam'),v=$('v');
-let db,data=[],item,only=false,stream,timer
+let localChanged=()=>{};let db,data=[],item,only=false,stream,timer
 for(let s of ['Preparations','Ideas','Spiritual thoughts','Personal']){filter.add(new Option(s));category.add(new Option(s))}
 let req=indexedDB.open('erenyNotebook1',1)
 req.onupgradeneeded=()=>req.result.createObjectStore('entries',{keyPath:'id'})
 req.onerror=()=>alert('Storage unavailable. Use a regular browser window.')
 req.onsuccess=()=>{db=req.result;loadEntries()}
-function loadEntries(){let r=db.transaction('entries').objectStore('entries').getAll();r.onsuccess=()=>{data=r.result.sort((a,b)=>b.time-a.time);render()}}
+function loadEntries(){let r=db.transaction('entries').objectStore('entries').getAll();r.onsuccess=()=>{data=r.result.sort((a,b)=>b.time-a.time);render();localChanged()}}
 function write(rows,del=false){let tx=db.transaction('entries','readwrite'),s=tx.objectStore('entries');for(let r of rows)del?s.delete(r.id):s.put(r);tx.oncomplete=()=>{edit.hidden=true;home.hidden=false;loadEntries();scrollTo(0,0)};tx.onabort=()=>alert('Save failed. Check available space.')}
 function norm(x){return x.toLowerCase().replace(/[أإآ]/g,'ا').replace(/[ً-ْـ]/g,'').replace(/[٠-٩]/g,c=>c.charCodeAt(0)-1632)}
 function el(parent,tag,t=''){let e=document.createElement(tag);e.textContent=t;parent.append(e);return e}
@@ -39,8 +44,8 @@ if(!list.children.length)el(list,'p',data.length?'No matching entries.':'Your fi
 function openEntry(r){item=r?structuredClone(r):{id:crypto.randomUUID(),images:[],cat:'Preparations'};home.hidden=true;edit.hidden=false;titleBox.value=item.title||'';category.value=item.cat;pages.value=item.pages||'';notes.value=item.notes||'';statusBox.textContent='';mark();showImages();scrollTo(0,0)}
 function leave(){if(confirm('Discard unsaved changes?')){home.hidden=false;edit.hidden=true}}
 function mark(){star.textContent=item.star?'♥':'♡'}
-function saveEntry(){if(!titleBox.value.trim())return titleBox.focus();write([Object.assign(item,{title:titleBox.value.trim(),notes:notes.value,pages:pages.value,cat:category.value,time:Date.now()})])}
-function removeEntry(){if(confirm('Delete this entry?'))write([item],true)}
+function saveEntry(){if(!titleBox.value.trim())return titleBox.focus();write([Object.assign(item,{rev:crypto.randomUUID(),title:titleBox.value.trim(),notes:notes.value,pages:pages.value,cat:category.value,time:Date.now()})])}
+function removeEntry(){if(confirm('Delete locally? Drive versions will remain.'))write([item],true)}
 function showImages(){photos.replaceChildren();item.images.forEach((src,i)=>{let b=el(photos,'section');el(b,'img').src=src;el(b,'button','Rotate').onclick=async()=>{let im=new Image();im.src=src;await im.decode();item.images[i]=jpeg(im,true);showImages()};el(b,'button','Remove').onclick=()=>{item.images.splice(i,1);showImages()}})}
 function jpeg(im,rot=false){let w=im.videoWidth||im.width,h=im.videoHeight||im.height,k=Math.min(1,2000/Math.max(w,h));let c=document.createElement('canvas');c.width=(rot?h:w)*k;c.height=(rot?w:h)*k;let g=c.getContext('2d');if(rot){g.translate(c.width,0);g.rotate(Math.PI/2)}g.drawImage(im,0,0,w*k,h*k);return c.toDataURL('image/jpeg',.87)}
 async function add(input){for(let f of input.files){try{let im=await createImageBitmap(f);item.images.push(jpeg(im));im.close()}catch{alert('Cannot open this picture.')}}input.value='';showImages()}
@@ -51,6 +56,6 @@ function stopCam(){clearInterval(timer);stream?.getTracks().forEach(t=>t.stop())
 cam.oncancel=stopCam;document.onvisibilitychange=()=>{if(document.hidden&&cam.open)stopCam()}
 async function pdf(){paper.replaceChildren();el(paper,'h2',titleBox.value).dir='auto';el(paper,'p',pages.value);el(paper,'p',notes.value).dir='auto';await Promise.all(item.images.map(src=>{let im=el(paper,'img');im.src=src;return im.decode()}));paper.hidden=false;window.print();paper.hidden=true}
 function backup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.download='Ereny-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
-async function restore(input){try{let rows=JSON.parse(await input.files[0].text());if(!Array.isArray(rows)||!rows.every(r=>typeof r.title==='string'&&Array.isArray(r.images)&&r.images.every(s=>/^data:image\/jpeg;base64,/.test(s))))throw Error();if(confirm('Import as separate copies?'))write(rows.map(r=>({...r,id:crypto.randomUUID()})))}catch{alert('Invalid backup')}input.value=''}
+async function restore(input){try{let rows=JSON.parse(await input.files[0].text());if(!Array.isArray(rows)||!rows.every(r=>typeof r.title==='string'&&Array.isArray(r.images)&&r.images.every(s=>/^data:image\/jpeg;base64,/.test(s))))throw Error();if(confirm('Import as separate copies?'))write(rows.map(r=>({...r,id:crypto.randomUUID(),rev:crypto.randomUUID()})))}catch{alert('Invalid backup')}input.value=''}
 if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js')
-</script></html>
+</script><script src="config.js"></script><script src="drive.js"></script></html>
